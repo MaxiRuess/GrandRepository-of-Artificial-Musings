@@ -37,7 +37,8 @@ image = (
         "matplotlib",
         "mlxtend",
     )
-    .copy_local_dir(str(PROJECT_DIR / "src"), "/root/project/src")
+    # copy=True bakes src/ into the image (copy_local_dir was removed in Modal 1.0)
+    .add_local_dir(str(PROJECT_DIR / "src"), remote_path="/root/project/src", copy=True)
     .env({"PYTHONPATH": "/root/project"})
 )
 

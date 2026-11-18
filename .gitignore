@@ -172,3 +172,7 @@ dl_101/
 # Vector Cache
 
 notebooks/NLP/.vector_cache/*
+# Live training logs of the attention-variant sweep (the same records are stored in the result files)
+notebooks/02_Architectures/Attention_Variants/results/logs/
+notebooks/02_Architectures/Attention_Variants/results/extended/logs/
+notebooks/02_Architectures/Attention_Variants/results_rerun/
