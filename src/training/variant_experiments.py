@@ -1,10 +1,13 @@
 """
 Train the same tiny language model with each attention variant and save the results.
 
-Two tasks:
-- "lm":     character-level language modeling on Tiny Shakespeare (general quality)
-- "recall": synthetic key-value recall (how far back a variant can retrieve, and
-            how many associations it can hold)
+Three tasks:
+- "lm":          character-level language modeling on Tiny Shakespeare (general quality)
+- "recall":      synthetic key-value recall (how far back a variant can retrieve, and
+                 how many associations it can hold), up to 32 pairs / 80 tokens
+- "recall_long": the same recall task with up to 64 pairs spread over 528 tokens
+                 (6 filler tokens after every pair), long enough that context length
+                 and state size actually limit the variants
 
 Every variant uses the same width, depth, optimizer, schedule, batch size and
 number of steps. One JSON file is written per (task, variant, seed) as soon as
@@ -49,10 +52,16 @@ TASK_DEFAULTS = {
     #          steps  batch  eval_every
     "lm":     dict(steps=1500, batch_size=32, eval_every=150, block_size=128),
     "recall": dict(steps=2000, batch_size=64, eval_every=200, pair_counts=[2, 4, 8, 16, 32]),
+    # 6 fillers after each pair: 64 pairs span 512 tokens. The number of distinct keys stays
+    # at 64, because more keys (tried: 128 to 512) keep even MHA on the plateau for thousands
+    # of steps. Batch 64 as for "recall": at 32, MHA was still on the plateau after 4,000 steps.
+    # Evaluation runs in chunks: one 512-example batch of 528 tokens needs several GB.
+    "recall_long": dict(steps=4000, batch_size=64, eval_every=250, pair_counts=[2, 4, 8, 16, 32, 64],
+                        gap=6, eval_examples=256, eval_chunk=64),
 }
 LOG_EVERY = 10               # steps between entries of the per-step training log
 # A run is flagged as stalled if its eval metric improves by less than this over 3 evals
-PLATEAU_TOLERANCE = {"lm": 0.005, "recall": 0.01}
+PLATEAU_TOLERANCE = {"lm": 0.005, "recall": 0.01, "recall_long": 0.01}
 PLATEAU_WINDOW = 3
 DSA_WARMUP_FRACTION = 0.25   # share of training with dense attention while the indexer warms up
 LR, WARMUP_STEPS, WEIGHT_DECAY, GRAD_CLIP = 1e-3, 100, 0.01, 1.0
@@ -95,7 +104,8 @@ class LMTask:
 
 class RecallExperiment:
     def __init__(self, cfg, seed, device):
-        self.task = RecallTask()
+        self.task = RecallTask(gap=cfg.get("gap", 0))
+        self.n_examples, self.chunk = cfg.get("eval_examples", 512), cfg.get("eval_chunk")
         self.vocab_size = self.task.vocab_size
         self.pair_counts, self.bs, self.device = cfg["pair_counts"], cfg["batch_size"], device
         self.gen = torch.Generator().manual_seed(seed)
@@ -107,18 +117,19 @@ class RecallExperiment:
         return x.to(self.device), y.to(self.device), m.to(self.device)
 
     @torch.no_grad()
-    def evaluate(self, model, n_examples=512):
-        gen = torch.Generator().manual_seed(1234)
+    def evaluate(self, model):
+        gen = torch.Generator().manual_seed(1234)   # same examples for every run
         acc = {}
         for n_pairs in self.pair_counts:
-            x, y, m = self.task.batch(n_pairs, n_examples, gen)
-            logits, _ = model(x.to(self.device))
-            correct = (logits.argmax(-1).cpu() == y)[m]
-            acc[str(n_pairs)] = correct.float().mean().item()
+            x, y, m = self.task.batch(n_pairs, self.n_examples, gen)
+            chunk = self.chunk or self.n_examples   # long sequences: forward in pieces to bound memory
+            pred = torch.cat([model(x[i:i + chunk].to(self.device))[0].argmax(-1).cpu()
+                              for i in range(0, self.n_examples, chunk)])
+            acc[str(n_pairs)] = (pred == y)[m].float().mean().item()
         return {"accuracy": acc, "mean_accuracy": sum(acc.values()) / len(acc)}
 
 
-TASKS = {"lm": LMTask, "recall": RecallExperiment}
+TASKS = {"lm": LMTask, "recall": RecallExperiment, "recall_long": RecallExperiment}
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +215,7 @@ def run(task_name, variant, seed, steps=None, device="cpu", verbose=True, log_pa
             scores = [score_of(task_name, c) for c in curve]
             stalled = (len(scores) > PLATEAU_WINDOW
                        and max(scores[-PLATEAU_WINDOW:]) - scores[-PLATEAU_WINDOW - 1] < PLATEAU_TOLERANCE[task_name])
-            solved = task_name == "recall" and scores[-1] >= 0.99      # flat at the ceiling is not a stall
+            solved = task_name != "lm" and scores[-1] >= 0.99      # flat at the ceiling is not a stall
             if (stalled and not solved and step + 1 <= 0.7 * steps
                     and not any(a["kind"] == "plateau" for a in alerts)):
                 alerts.append({"step": step + 1, "kind": "plateau", "score": scores[-1]})
@@ -247,7 +258,7 @@ def job_cost(task_name, variant):
     per_layer = {"gdn": 9, "kda": 9, "gdn_conv": 9, "kda_conv": 9, "lightning": 6}
     pattern = VARIANTS[variant][1]
     layers = sum(per_layer.get(kind, 1) for kind in pattern) / len(pattern)
-    return layers * (1.5 if task_name == "lm" else 1.0)
+    return layers * {"lm": 1.5, "recall": 1.0, "recall_long": 5.0}[task_name]
 
 
 def main():
