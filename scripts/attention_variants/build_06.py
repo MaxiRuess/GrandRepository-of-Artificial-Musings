@@ -477,6 +477,159 @@ plt.show()
 
 nb.md(text("extended"))
 
+nb.md(r"""
+## 7. A Longer Context
+
+Both tasks so far fit in at most 128 tokens. At that length the memory savings from Section 1 are
+real but never under pressure, and nothing forces a model to find a few relevant tokens among many
+irrelevant ones. This section repeats the recall task with a context about seven times longer.
+
+**The task.** Every stored pair is followed by 6 random filler tokens that carry no information:
+
+`k1 v1 f f f f f f  k2 v2 f f f f f f  ...  SEP  q1 a1 q2 a2 ...`
+
+With $P \in \{2, 4, 8, 16, 32, 64\}$ the context grows from 32 to 528 tokens, and three quarters of
+it is noise. The model, recipe and batch size are unchanged; the budget is 4,000 steps.
+
+Two design decisions came out of pilot runs, and both say something about the task:
+
+- **The number of distinct keys stays at 64.** A first version reached long contexts by using up to
+  256 pairs with 512 distinct keys. Standard attention did not leave the initial plateau in 4,000
+  steps with 128, 256 or 512 keys, and did with 64. How quickly the lookup is learned depends
+  strongly on how often each key is seen, so more keys would have measured that instead of context
+  length.
+- **Batch size 64.** With 32 examples per batch, standard attention was still on the plateau after
+  4,000 steps; with 64 it left at about step 2,250 and reached 100%.
+""")
+
+nb.code(r"""
+long_task = RecallTask(gap=3, n_keys=6, n_values=6, n_queries=2, n_fillers=4)   # tiny version for display
+x, y, mask = long_task.batch(n_pairs=3, batch_size=1, generator=torch.Generator().manual_seed(0))
+show_long = lambda t: f"k{t}" if t < 6 else (f"v{t - 6}" if t < 12 else ("SEP" if t == long_task.sep else "f"))
+print("input:  ", " ".join(f"{show_long(t):>3}" for t in x[0].tolist()))
+print("target: ", " ".join(f"{show_long(t) if m else '.':>3}" for t, m in zip(y[0].tolist(), mask[0].tolist())))
+
+recall_long = load("recall_long")
+long_cfg = recall_long["mha"][0]["config"]
+long_pairs = [str(p) for p in long_cfg["pair_counts"]]
+real_task = RecallTask(gap=long_cfg["gap"])
+tokens = {p: real_task.seq_len(int(p)) for p in long_pairs}
+all_runs = [r for rs in recall_long.values() for r in rs]
+print(f"\n{len(recall_long)} variants, {len(all_runs)} runs, {long_cfg['steps']} steps each, batch size {long_cfg['batch_size']}, "
+      f"{long_cfg['gap']} fillers per pair, status {sorted({r['status'] for r in all_runs})}")
+
+long_accuracy = lambda runs: np.array([[r["final"]["accuracy"][p] for p in long_pairs] for r in runs])
+acc_long = {name: long_accuracy(recall_long[name]) for name in MAIN if name in recall_long}
+
+def left_plateau(run, margin=0.15):
+    # first evaluation at which mean accuracy is clearly above its level at the first evaluations
+    base = np.mean([c["mean_accuracy"] for c in run["curve"][:2]])
+    return next((c["step"] for c in run["curve"] if c["mean_accuracy"] > base + margin), None)
+
+print(f"\n{'accuracy by pairs stored':<24}" + "".join(f"{'P=' + p:>12}" for p in long_pairs) + f"{'left plateau at step':>26}")
+print(f"{'(context in tokens)':<24}" + "".join(f"{tokens[p]:>12}" for p in long_pairs))
+print("-" * (24 + 12 * len(long_pairs) + 26))
+for name, a in acc_long.items():
+    left = [left_plateau(r) for r in recall_long[name]]
+    print(f"{LABEL[name]:<24}" + "".join(f"{m:>6.1%} ±{s:>4.0%}" for m, s in zip(a.mean(0), a.std(0)))
+          + f"{', '.join('never' if s is None else f'{s:,}' for s in left):>26}")
+""")
+
+nb.code(r"""
+fig, axes = plt.subplots(1, 2, figsize=(14, 5), gridspec_kw={"width_ratios": [1, 1.1]})
+
+means = np.array([a.mean(0) for a in acc_long.values()])
+im = axes[0].imshow(means, cmap="RdYlGn", vmin=0, vmax=1, aspect="auto")
+axes[0].set_xticks(range(len(long_pairs)))
+axes[0].set_xticklabels([f"{p}\n({tokens[p]})" for p in long_pairs])
+axes[0].set_yticks(range(len(acc_long)))
+axes[0].set_yticklabels([LABEL[n] for n in acc_long])
+for i in range(means.shape[0]):
+    for j in range(means.shape[1]):
+        axes[0].text(j, i, f"{means[i, j]:.0%}", ha="center", va="center", fontsize=8)
+axes[0].set_xlabel("Pairs stored (context length in tokens)")
+axes[0].set_title(f"Long-context recall after {long_cfg['steps']:,} steps (mean over seeds)")
+fig.colorbar(im, ax=axes[0], shrink=0.8)
+
+for name in acc_long:
+    for r in recall_long[name]:                   # one line per seed: when a run leaves the plateau varies
+        axes[1].plot([c["step"] for c in r["curve"]], [c["mean_accuracy"] for c in r["curve"]],
+                     color=FAMILY[name], linestyle=STYLE[name], alpha=0.6,
+                     label=LABEL[name] if r["seed"] == recall_long[name][0]["seed"] else None)
+axes[1].set_xlabel("Training step")
+axes[1].set_ylabel("Mean accuracy over all P")
+axes[1].set_title("Long-context recall: learning curves (one line per seed)")
+axes[1].legend(fontsize=7, ncol=2)
+axes[1].grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+""")
+
+nb.code(r"""
+# What each model has to keep in memory at the longest context, next to how well it does there
+longest = tokens[long_pairs[-1]]
+kept = {name: memory_floats(TinyLM(name, ModelConfig(vocab_size=real_task.vocab_size)), longest) for name in acc_long}
+
+print(f"{'variant':<24}{'floats kept @' + str(longest) + ' tokens':>26}{'vs MHA':>9}{'accuracy at P=' + long_pairs[-1]:>20}")
+print("-" * 79)
+for name, a in acc_long.items():
+    print(f"{LABEL[name]:<24}{kept[name]:>26,}{kept[name] / kept['mha']:>9.1%}{a[:, -1].mean():>14.1%} ±{a[:, -1].std():>4.0%}")
+""")
+
+nb.md(text("long"))
+
+nb.md(r"""
+## 8. Language Modeling with Three Times the Budget
+
+Section 3 compared the variants after 1,500 steps, when every one of them was still improving. The
+same 13 models are trained here for 4,500 steps (the learning-rate schedule is stretched, as in
+Section 6), to see which of the small gaps were about learning speed.
+""")
+
+nb.code(r"""
+lm_long = load("lm", RESULTS / "extended")
+steps_short, steps_long = lm["mha"][0]["config"]["steps"], lm_long["mha"][0]["config"]["steps"]
+names_lm = [name for name in MAIN if name in lm_long]
+base_short, base_long = stats(lm["mha"], val_loss), stats(lm_long["mha"], val_loss)
+
+print(f"{len(names_lm)} variants, {sum(len(lm_long[n]) for n in names_lm)} runs of {steps_long:,} steps\n")
+print(f"{'':<24}{f'{steps_short:,} steps':>18}{'vs MHA':>9}{f'{steps_long:,} steps':>20}{'vs MHA':>9}{'last 150 steps':>17}")
+print("-" * 97)
+for name in names_lm:
+    (m1, s1, _), (m2, s2, _) = stats(lm[name], val_loss), stats(lm_long[name], val_loss)
+    drop = np.mean([r["curve"][-2]["val_loss"] - r["curve"][-1]["val_loss"] for r in lm_long[name]])
+    print(f"{LABEL[name]:<24}{m1:>10.4f} ± {s1:.3f}{m1 - base_short[0]:>+9.4f}{m2:>12.4f} ± {s2:.3f}{m2 - base_long[0]:>+9.4f}{drop:>+17.4f}")
+print(f"\nSeed-to-seed spread of the MHA baseline: ± {base_short[1]:.4f} at {steps_short:,} steps, ± {base_long[1]:.4f} at {steps_long:,} steps")
+print("('last 150 steps' is the mean drop in validation loss over the final evaluation interval; negative means it rose)")
+""")
+
+nb.code(r"""
+fig, axes = plt.subplots(1, 2, figsize=(14, 4.6))
+
+# Left: gap to MHA at both budgets
+width = 0.38
+for i, name in enumerate(names_lm):
+    for offset, runs, base, alpha in ((-width / 2, lm[name], base_short[0], 0.4), (width / 2, lm_long[name], base_long[0], 0.9)):
+        mean, std, _ = stats(runs, val_loss)
+        axes[0].bar(i + offset, mean - base, width, yerr=std, color=FAMILY[name], alpha=alpha, capsize=2)
+axes[0].axhline(0, color="gray", linewidth=0.8)
+axes[0].set_xticks(range(len(names_lm)))
+axes[0].set_xticklabels([LABEL[n] for n in names_lm], rotation=40, ha="right")
+axes[0].set_ylabel("Validation loss minus MHA at the same budget")
+axes[0].set_title(f"Gap to standard attention: {steps_short:,} steps (light) vs {steps_long:,} steps (dark)")
+axes[0].grid(axis="y", alpha=0.3)
+
+plot_curves(axes[1], lm_long, names_lm, "val_loss")
+axes[1].set_ylabel("Validation loss (mean over seeds)")
+axes[1].set_title(f"Language modeling, {steps_long:,} steps")
+axes[1].set_ylim(1.45, 1.8)
+axes[1].legend(fontsize=7, ncol=2)
+plt.tight_layout()
+plt.show()
+""")
+
+nb.md(text("lm3x"))
+
 nb.md(text("summary"))
 
 for cell in nb.cells:
