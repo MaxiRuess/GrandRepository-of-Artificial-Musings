@@ -8,6 +8,18 @@ To boldly go where no tensor has been gradient-descented before, embarking on qu
 - Architectural Wonders: Gaze upon layers stacked upon layers, in designs inspired by the tower of Babel, yet somehow more confusing. We've got architectures so cutting-edge, they're basically the digital equivalent of trying to balance on the edge of a razor blade. Fun!
  - Experiments of Dubious Honor: Dive into folders where projects teeter on the edge of genius and madness. These are the Frankensteins of the machine learning world, stitched together with hope, duct tape, and an unhealthy dose of "Let's see what happens."
 
+## Featured Series: Attention Variants
+Six notebooks in [`notebooks/02_Architectures/Attention_Variants`](notebooks/02_Architectures/Attention_Variants) implement, explain and measure the attention mechanisms used in current LLMs. The code lives in `src/models/` and is shared with the model replications in `notebooks/07_Model_Replications`.
+
+| Notebook | What it covers |
+|---|---|
+| [01 MHA to GQA](notebooks/02_Architectures/Attention_Variants/01_MHA_to_GQA.ipynb) | Multi-head, multi-query and grouped-query attention, and what the KV cache is |
+| [02 Multi-Head Latent Attention](notebooks/02_Architectures/Attention_Variants/02_Multi_Head_Latent_Attention.ipynb) | Caching a compressed latent instead of keys and values (DeepSeek) |
+| [03 Sliding Window and Sparse](notebooks/02_Architectures/Attention_Variants/03_Sliding_Window_and_Sparse.ipynb) | Local windows, local/global mixes and DeepSeek Sparse Attention |
+| [04 Gated Attention](notebooks/02_Architectures/Attention_Variants/04_Gated_Attention.ipynb) | Output gate, QK-norm and partial RoPE (Qwen) |
+| [05 Hybrid Linear Attention](notebooks/02_Architectures/Attention_Variants/05_Hybrid_Linear_Attention.ipynb) | Delta rule, Gated DeltaNet, Kimi Delta Attention, Lightning Attention |
+| [06 Training Comparison](notebooks/02_Architectures/Attention_Variants/06_Training_Comparison.ipynb) | Every variant trained on the same small tasks, to see what each saving costs |
+
 ## Why Visit?
 - For Science! Because nothing screams "progress" like a model trained over the weekend consuming the energy of a small star.
 - For Glory! Occasionally, amidst the chaos, something miraculous happens, and it actually works.
