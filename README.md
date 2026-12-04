@@ -19,6 +19,7 @@ Six notebooks in [`notebooks/02_Architectures/Attention_Variants`](notebooks/02_
 | [04 Gated Attention](notebooks/02_Architectures/Attention_Variants/04_Gated_Attention.ipynb) | Output gate, QK-norm and partial RoPE (Qwen) |
 | [05 Hybrid Linear Attention](notebooks/02_Architectures/Attention_Variants/05_Hybrid_Linear_Attention.ipynb) | Delta rule, Gated DeltaNet, Kimi Delta Attention, Lightning Attention |
 | [06 Training Comparison](notebooks/02_Architectures/Attention_Variants/06_Training_Comparison.ipynb) | Every variant trained on the same small tasks, to see what each saving costs |
+Run the [inference benchmark](scripts/attention_variants/README.md#inference-benchmark) to compare prefill, cached decode, and retained state at matched context lengths.
 
 ## Why Visit?
 - For Science! Because nothing screams "progress" like a model trained over the weekend consuming the energy of a small star.
